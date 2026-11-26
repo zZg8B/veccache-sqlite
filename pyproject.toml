@@ -1,0 +1,7 @@
+[project]
+name = "veccache-sqlite"
+version = "0.1.0"
+description = "SQLite cache for text-to-vector responses"
+authors = [{ name = "zZg8B" }]
+requires-python = ">=3.10"
+dependencies = []
