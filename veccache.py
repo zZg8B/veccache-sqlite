@@ -6,9 +6,11 @@ rerun of an embedding job only pays for strings the cache has not seen.
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import sqlite3
+import sys
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -204,3 +206,70 @@ class Store:
             "avg_dim": round(float(row["avg_dim"]), 2),
             "models": models,
         }
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="veccache",
+        description="Cache text-to-vector responses in SQLite.",
+    )
+    parser.add_argument("--db", default=DEFAULT_DB, help="path to the sqlite file")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    get_p = sub.add_parser("get", help="look up a cached vector")
+    get_p.add_argument("text")
+    get_p.add_argument("--model", default=DEFAULT_MODEL)
+    get_p.add_argument("--json", action="store_true")
+    get_p.add_argument("--no-touch", action="store_true", help="do not bump the hit counter")
+
+    put_p = sub.add_parser("put", help="store a vector for a text")
+    put_p.add_argument("text")
+    put_p.add_argument("--vector", required=True, help="json array or csv floats")
+    put_p.add_argument("--model", default=DEFAULT_MODEL)
+
+    sub.add_parser("stats", help="summarize the cache")
+
+    purge_p = sub.add_parser("purge", help="drop entries older than N days")
+    purge_p.add_argument("--older-than", type=float, default=30.0, dest="older_than")
+    return parser
+
+
+def run(args: argparse.Namespace) -> int:
+    with Store(args.db) as store:
+        if args.command == "put":
+            entry = build_entry(args.text, parse_vector(args.vector), args.model)
+            store.put(entry)
+            print(entry.key)
+            return 0
+        if args.command == "get":
+            try:
+                entry = store.get(args.text, args.model, touch=not args.no_touch)
+            except CacheMiss as exc:
+                print(f"miss {exc.key}", file=sys.stderr)
+                return 1
+            if args.json:
+                print(json.dumps(entry.as_dict(), sort_keys=True))
+            else:
+                print(",".join(f"{v:.6g}" for v in entry.vector))
+            return 0
+        if args.command == "stats":
+            print(json.dumps(store.stats(), sort_keys=True))
+            return 0
+        if args.command == "purge":
+            print(store.purge(args.older_than))
+            return 0
+    return 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return run(args)
+    except CacheError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
